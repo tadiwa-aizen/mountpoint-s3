@@ -1,5 +1,6 @@
 ## Unreleased (v0.18.0)
 
+* `EventLoopGroup::new_default` with `max_threads: None` now uses the CRT's capped default: half the host's processors, at most 96 event loops.
 * Update to latest CRT dependencies.
 
 ## v0.17.0 (November 12, 2026)

@@ -100,7 +100,8 @@ unsafe impl Sync for EventLoopGroup {}
 
 impl EventLoopGroup {
     /// Create a new default [EventLoopGroup].
-    /// max_threads: use None for the CRT default
+    /// max_threads: use None for the CRT default (half the processors, capped at
+    /// `AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS`)
     /// on_shutdown will be called when the event loop group shuts down.
     pub fn new_default(
         allocator: &Allocator,
@@ -129,12 +130,15 @@ impl EventLoopGroup {
         // fails, then (and only then), we drop the callback user_data, which is safe since we know
         // the callback won't fire if the event loop group cannot be created.
         let inner = unsafe {
-            aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options)
-                .ok_or_last_error()
-                .inspect_err(|_| {
-                    let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
-                    std::mem::drop(user_data);
-                })?
+            match max_threads {
+                None => aws_event_loop_group_new_static_default(allocator.inner.as_ptr(), &shutdown_options),
+                Some(_) => aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options),
+            }
+            .ok_or_last_error()
+            .inspect_err(|_| {
+                let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
+                std::mem::drop(user_data);
+            })?
         };
 
         Ok(Self { inner })
@@ -402,8 +406,15 @@ mod test {
         let allocator = Allocator::default();
 
         let el_group = EventLoopGroup::new_default(&allocator, None, || {}).unwrap();
+        // Same CPU count as the CRT's aws_system_info_processor_count.
+        // SAFETY: sysconf has no preconditions.
+        let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) } as usize;
+        let expected =
+            if cpus > 1 { cpus / 2 } else { cpus }.min(AWS_EVENT_LOOP_GROUP_STATIC_DEFAULT_MAX_LOOPS as usize);
+        assert_eq!(el_group.get_loop_count(), expected);
 
-        assert!(el_group.get_loop_count() > 0);
+        let el_group = EventLoopGroup::new_default(&allocator, Some(3), || {}).unwrap();
+        assert_eq!(el_group.get_loop_count(), 3);
     }
 
     /// Test the EventLoopTimer with some simple timers.
