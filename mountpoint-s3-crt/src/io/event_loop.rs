@@ -129,12 +129,15 @@ impl EventLoopGroup {
         // fails, then (and only then), we drop the callback user_data, which is safe since we know
         // the callback won't fire if the event loop group cannot be created.
         let inner = unsafe {
-            aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options)
-                .ok_or_last_error()
-                .inspect_err(|_| {
-                    let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
-                    std::mem::drop(user_data);
-                })?
+            match max_threads {
+                None => aws_event_loop_group_new_static_default(allocator.inner.as_ptr(), &shutdown_options),
+                Some(_) => aws_event_loop_group_new(allocator.inner.as_ptr(), &event_loop_group_options),
+            }
+            .ok_or_last_error()
+            .inspect_err(|_| {
+                let user_data: Box<ShutdownCallbackUserData> = Box::from_raw(user_data);
+                std::mem::drop(user_data);
+            })?
         };
 
         Ok(Self { inner })
